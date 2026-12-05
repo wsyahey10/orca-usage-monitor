@@ -139,6 +139,19 @@ OAuth usage endpoint is not used.
 
 Event `usage.changed` (`UsageState`) is posted to open panels after any provider changes.
 
+## Verification (2026-12-06, Orca 1.4.291, Windows)
+
+A live `usage.refresh` through the real worker took about 3.4 s end to end:
+
+| Provider | Result | Fetch time |
+|---|---|---|
+| Antigravity | `ok`, `official`, 4 windows (2 idle) | ~2.7 s |
+| Codex 0.174.0 | `ok`, `official-experimental` via app-server, 5-hour + weekly | ~0.4 s |
+| Claude Code | `unavailable` (`claude_relay_not_configured`) | ~15 ms |
+
+No app-server process was left running afterwards. The plugin log was empty, and the stored
+cache held no account data.
+
 ## Out of scope for this phase
 
 Final dashboard design, status-bar items, agent-event-driven refresh (needs the `agent:read`
