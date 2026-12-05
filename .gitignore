@@ -1,0 +1,6 @@
+node_modules/
+.orca/
+
+# Local-only agent tooling (machine-specific)
+.claude/settings.local.json
+.claude/hooks/
