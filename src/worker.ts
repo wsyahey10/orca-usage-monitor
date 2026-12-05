@@ -1,39 +1,74 @@
-// The plugin's own worker. Orca starts it on the panel's first plugin.request and transpiles
-// this file when it loads: no build step. A save restarts it and drops its in-memory state, so
-// the total lives in orca.storage (the storage:own capability).
+import type { JsonValue } from 'orca'
 import type { OrcaWorkerApi } from 'orca/worker'
+import type {} from './protocol'
+import { createAntigravityAdapter } from './core/adapters/antigravity'
+import { createClaudeAdapter } from './core/adapters/claude'
+import { createCodexAdapter } from './core/adapters/codex'
+import type { ProviderAdapter } from './core/adapters/types'
 import { findAgy, findCodex } from './core/binaries'
-import { runFile } from './core/exec'
+import { createUsageEngine } from './core/engine'
+import { runFile, type Exec } from './core/exec'
+import { PROVIDERS } from './core/model'
 
-const TOTAL = 'total'
-
-async function storedTotal(orca: OrcaWorkerApi): Promise<number> {
-  const value = await orca.storage.get(TOTAL)
-  return typeof value === 'number' ? value : 0
-}
-
-/** Version-only probe: proves the worker can launch each native CLI. Returns no paths or output beyond the version line. */
-async function probe(file: string | null) {
+async function probe(file: string | null, exec: Exec) {
   if (!file) return { found: false }
-  const r = await runFile(file, ['--version'], { timeoutMs: 8000, maxBytes: 4096 })
-  const version = r.ok ? (r.stdout.trim().split(/\r?\n/)[0] ?? '').slice(0, 80) : undefined
-  return { found: true, ok: r.ok, error: r.error ?? null, version, durationMs: r.durationMs }
+  const result = await exec(file, ['--version'], { timeoutMs: 8000, maxBytes: 4096 })
+  const version = result.ok ? /(?:^|\s)v?(\d+\.\d+\.\d+)(?:\s|$|[-+])/.exec(result.stdout)?.[1] : undefined
+  return { found: true, ok: result.ok, error: result.error ?? null,
+    ...(version ? { version } : {}), durationMs: result.durationMs }
 }
 
-export default function activate(orca: OrcaWorkerApi): void {
-  orca.panels.handle('diag.probe', async () => ({
-    node: process.version,
-    agy: await probe(findAgy()),
-    codex: await probe(findCodex())
-  }))
-
-  orca.panels.handle('counter.get', async () => ({ total: await storedTotal(orca) }))
-
-  orca.panels.handle('counter.add', async ({ by }) => {
-    const total = (await storedTotal(orca)) + by
-    await orca.storage.set(TOTAL, total)
-    // Every open panel hears it, so a second panel stays in step.
-    orca.panels.post('counter.changed', { total })
-    return { total }
-  })
+interface ActivateDeps {
+  adapters?: readonly ProviderAdapter[]
+  now?: () => number
+  exec?: Exec
+  findAgy?: typeof findAgy
+  findCodex?: typeof findCodex
 }
+
+let active: ReturnType<typeof createUsageEngine> | undefined
+
+export function createActivate(deps: ActivateDeps = {}) {
+  return async (orca: OrcaWorkerApi): Promise<void> => {
+    const exec = deps.exec ?? runFile
+    const resolveAgy = deps.findAgy ?? findAgy
+    const resolveCodex = deps.findCodex ?? findCodex
+    const adapters = deps.adapters ?? [
+      createClaudeAdapter(),
+      createCodexAdapter({ exec, findBinary: resolveCodex }),
+      createAntigravityAdapter({ exec, findBinary: resolveAgy })
+    ]
+    active?.stop()
+    const engine = active = createUsageEngine({
+      adapters, now: deps.now ?? Date.now,
+      storage: {
+        get: (key) => orca.storage.get(key),
+        set: (key, value) => orca.storage.set(key, value as JsonValue)
+      },
+      onChange: (state) => orca.panels.post('usage.changed', state)
+    })
+    orca.panels.handle('usage.state', async () => {
+      await engine.start()
+      const cached = engine.state()
+      void engine.refreshDue()
+      return cached
+    })
+    orca.panels.handle('usage.refresh', async (input) => {
+      if (input?.provider !== undefined && !PROVIDERS.includes(input.provider)) return engine.state()
+      return engine.refresh(input?.provider, { manual: true })
+    })
+    orca.panels.handle('diag.probe', async () => ({
+      node: process.version,
+      agy: await probe(resolveAgy(), exec),
+      codex: await probe(resolveCodex(), exec)
+    }))
+    await engine.start()
+  }
+}
+
+export function deactivate(): void {
+  active?.stop()
+  active = undefined
+}
+
+export default createActivate()

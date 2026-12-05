@@ -1,14 +1,27 @@
-// Runs src/worker.ts's activate(orca) with the orca object Orca passes, over a mock host.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import * as main from './worker'
+import { missing } from './core/adapters/types'
+import { createActivate, deactivate } from './worker'
 
-test('adds to the stored total and tells open panels', async () => {
-  const host = mockHost({ storage: { total: 2 } })
-  const worker = await mountWorker(main, { host })
-  assert.deepEqual(await worker.request('counter.get'), { total: 2 })
-  assert.deepEqual(await worker.request('counter.add', { by: 3 }), { total: 5 })
-  assert.deepEqual(worker.posts, [{ event: 'counter.changed', payload: { total: 5 } }])
-  assert.deepEqual(host.data().storage, { total: 5 })
-  assert.deepEqual(worker.refusals, [])
-  await worker.deactivate()
+test('worker returns cached state and posts changes after refreshing fake adapters', async () => {
+  const host = mockHost()
+  const worker = await mountWorker({
+    default: createActivate({
+      now: () => 1000,
+      adapters: [{ id: 'claude', intervalMs: 60_000, async fetch({ now }) {
+        return { snapshot: missing('claude', 'claude-statusline', now(),
+          'claude_relay_not_configured', 'unavailable') }
+      } }]
+    }),
+    deactivate
+  }, { host })
+  try {
+    const cached = await worker.request('usage.state')
+    assert.equal(cached.providers[0].provider, 'claude')
+    const refreshed = await worker.request('usage.refresh', { provider: 'claude' })
+    assert.equal(refreshed.providers[0].snapshot?.reason, 'claude_relay_not_configured')
+    assert.ok(worker.posts.some((post) => post.event === 'usage.changed'))
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
 })

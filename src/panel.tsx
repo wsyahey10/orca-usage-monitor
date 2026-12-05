@@ -1,54 +1,72 @@
-// No build step: Orca strips the types and compiles the JSX when the panel loads.
-import {
-  atom,
-  Badge,
-  Button,
-  Heading,
-  plugin,
-  read,
-  Row,
-  set,
-  Stack,
-  Text,
-  update,
-  type PanelContext
-} from 'orca'
+import { atom, Badge, Button, Heading, plugin, read, RelativeTime, Row, set, Stack, Text,
+  type PanelContext } from 'orca'
+import type {} from './protocol'
+import type { ProviderId, QuotaWindow, UsageState } from './core/model'
 
-/** What the worker last reported; null until it answers. */
-const total = atom<number | null>(null)
-/** A keyed atom: `persist: 'plugin'` keeps it across panel runs. */
-const step = atom('step', 1, { persist: 'plugin' })
-
-async function add(): Promise<void> {
-  // Typed by src/protocol.ts; starts the worker if it is not running.
-  const answer = await plugin.request('counter.add', { by: read(step) })
-  set(total, answer.total)
+const usage = atom<UsageState | null>(null)
+const failed = atom(false)
+const names: Record<ProviderId, string> = {
+  claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity'
 }
 
-/** Runs once before the first render; what it pushes to `subscriptions` ends with the panel. */
+async function refresh() {
+  try {
+    set(usage, await plugin.request('usage.refresh', {}))
+    set(failed, false)
+  } catch {
+    set(failed, true)
+  }
+}
+
 export function setup(ctx: PanelContext): void {
-  ctx.subscriptions.push(plugin.on('counter.changed', (payload) => set(total, payload.total)))
-  void plugin.request('counter.get').then((answer) => set(total, answer.total))
+  let receivedEvent = false
+  ctx.subscriptions.push(plugin.on('usage.changed', (state) => {
+    receivedEvent = true
+    set(usage, state)
+  }))
+  void plugin.request('usage.state').then((state) => {
+    if (!receivedEvent && !ctx.signal.aborted) set(usage, state)
+  }, () => {
+    if (!ctx.signal.aborted) set(failed, true)
+  })
+}
+
+function Window({ window }: { window: QuotaWindow }) {
+  const detail = window.expired ? 'expired' : window.idle ? 'not started'
+    : window.usedPct === null ? 'unknown' : window.usedPct + '% used'
+  return (
+    <Row gap="xs">
+      <Text>{window.label} {detail}</Text>
+      {!window.expired && !window.idle && window.resetsAt !== null && <Row gap="xs">
+        <Text muted>· resets</Text>
+        <RelativeTime at={window.resetsAt} />
+      </Row>}
+    </Row>
+  )
 }
 
 export default function Panel() {
-  const value = read(total)
-  const by = read(step)
+  const state = read(usage)
   return (
     <Stack gap="md">
       <Row justify="between">
-        <Heading>Counter</Heading>
-        <Badge tone="accent">{value === null ? '-' : value}</Badge>
+        <Heading>Usage Monitor</Heading>
+        <Button onPress={refresh}>Refresh</Button>
       </Row>
-      <Row gap="xs">
-        <Button onPress={add}>Add {by}</Button>
-        <Button variant="ghost" onPress={() => update(step, (n) => (n === 1 ? 10 : 1))}>
-          Step {by === 1 ? 10 : 1}
-        </Button>
-      </Row>
-      <Text muted size="xs">
-        src/worker.ts keeps the total in storage. Edit either file and save: Orca reloads it.
-      </Text>
+      {read(failed) && <Text>Could not load usage.</Text>}
+      {!state && !read(failed) && <Text muted>Loading usage…</Text>}
+      {state?.providers.map(({ provider, snapshot, freshness }) => (
+        <Stack key={provider} gap="xs">
+          <Row justify="between">
+            <Heading>{names[provider]}</Heading>
+            <Badge>{freshness}</Badge>
+          </Row>
+          {snapshot?.windows.map((window) => <Window key={window.id} window={window} />)}
+          {snapshot && <Text muted size="xs">{snapshot.source}{snapshot.confidence && ' · ' + snapshot.confidence}</Text>}
+          {snapshot?.status !== 'ok' && <Text muted>{snapshot?.reason ?? 'unknown'}</Text>}
+          {snapshot?.note && <Text muted size="xs">{snapshot.note}</Text>}
+        </Stack>
+      ))}
     </Stack>
   )
 }

@@ -1,15 +1,20 @@
-// The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-export {}
+import type { ProviderId, UsageState } from './core/model'
+
+interface CliProbe {
+  found: boolean
+  ok?: boolean
+  error?: string | null
+  version?: string
+  durationMs?: number
+}
 
 declare module 'orca' {
   interface PluginRequests {
-    /** The total the worker keeps in storage. */
-    'counter.get': { output: { total: number } }
-    /** Adds `by` to the stored total and answers the new total. */
-    'counter.add': { input: { by: number }; output: { total: number } }
+    'usage.state': { output: UsageState }
+    'usage.refresh': { input: { provider?: ProviderId }; output: UsageState }
+    'diag.probe': { output: { node: string; agy: CliProbe; codex: CliProbe } }
   }
   interface PluginPanelEvents {
-    /** Posted to every open panel after the total changes. */
-    'counter.changed': { total: number }
+    'usage.changed': UsageState
   }
 }
