@@ -4,8 +4,16 @@ A native [Orca](https://github.com/stablyai/orca) plugin that shows how much of 
 Codex and Antigravity **subscription quota** is left, using each provider's own official sources.
 It is the data layer for quota-aware agent routing in Orca.
 
-> **Status: 0.1.0, core engine.** Quota collection, caching and staleness handling work and are
-> tested. The panel is a plain diagnostic view; the polished dashboard and routing come later.
+> **Status: 0.2.0.** Quota collection, a sidebar panel and a status-bar item work against live
+> data and are tested. Quota-aware agent routing comes later.
+
+<p>
+  <img src="docs/screenshots/live-panel.png" alt="Usage panel in Orca's dark theme showing Codex 83% left and Antigravity 100% left with reset countdowns, and Claude Code marked unavailable" width="300">
+</p>
+
+![Orca status bar with the item "Codex 83% · Antigravity 100%"](docs/screenshots/live-status-bar.png)
+
+*Live data, Orca dark theme.*
 
 ## What it reports
 
@@ -20,6 +28,20 @@ Every value carries its source, a confidence level and the time it was observed.
 percentage at all. Token counts are kept separately as analytics and are never turned into a
 quota estimate.
 
+## In Orca
+
+- **Panel** (right sidebar, "Usage"): remaining quota per provider, led by the window that
+  limits you first, with its reset countdown. Each provider expands into every window
+  (Antigravity per model group), the source, confidence, plan and CLI version. Loading, cached,
+  stale, last-known, unavailable and error states are labelled, never hidden. Refresh has a
+  30 s cooldown.
+- **Status bar:** one compact item, e.g. `Codex 82% · Antigravity 83%`. `~` marks a stale value,
+  providers without data are listed in the tooltip, and the item turns amber at 20% left and red
+  at 5%. Pressing it toggles the right sidebar (Orca has no API to open a specific panel).
+- **Refresh policy:** every 5 minutes in the background, within a minute of an agent finishing a
+  turn, and at most once a minute per provider while the panel is open. Checks never run a
+  model.
+
 ## Security
 
 - No credentials are read, copied, stored or logged. Quota comes from each provider's own CLI,
@@ -28,11 +50,12 @@ quota estimate.
 - Child processes run with `shell: false`, a fixed argument list, a timeout and an output cap.
   Their output is parsed in memory and dropped. Account ids, emails and credit balances are
   never kept.
-- The plugin asks Orca only for `trusted-worker` execution and its own storage (`storage:own`).
+- The plugin asks Orca for `trusted-worker` execution, its own storage (`storage:own`) and agent
+  status (`agent:read`, used only as a refresh trigger; nothing from those events is stored).
 
 ## Install (development)
 
-Requires Orca ≥ 1.4.246 with plugins turned on, plus whichever of `agy` and `codex` you use.
+Requires Orca ≥ 1.4.248 with plugins turned on, plus whichever of `agy` and `codex` you use.
 
 ```sh
 git clone https://github.com/wsyahey10/orca-usage-monitor
@@ -43,11 +66,13 @@ orca plugin open wsyahey10.usage-monitor --panel usage-monitor
 
 ## Develop
 
-There is no build step and there are no npm dependencies: Orca transpiles the TypeScript when it
-loads.
+There is no build step and there are no runtime dependencies: Orca transpiles the TypeScript when
+it loads. TypeScript and the Node typings are pinned dev dependencies for type-checking only.
 
 ```sh
+npm ci                         # dev-only: typescript, @types/node
 orca plugin types .            # version-matched typings into .orca/types (gitignored)
+npm run typecheck
 orca plugin validate . --json
 orca plugin test . --json      # unit tests with synthetic fixtures
 orca plugin check . --json     # renders the panel in each src/panel.check.ts scenario
@@ -59,11 +84,13 @@ orca plugin dev request . diag.probe --json      # can the worker launch agy and
 
 ```
 src/core/model.ts          normalized quota and analytics types
+src/core/summary.ts        remaining %, headline window, tones, status-bar text (pure)
 src/core/engine.ts         scheduling, single-flight, backoff, cache, freshness
 src/core/adapters/         antigravity · codex (+ session fallback) · claude
 src/core/exec.ts           shell-free process and JSON-RPC runner
 src/worker.ts              plugin worker: usage.state, usage.refresh, diag.probe
-src/panel.tsx              diagnostic panel
+src/panel.tsx              quota panel
+src/fixtures.ts            synthetic states for tests and check scenarios
 ```
 
 Design and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Changes:
@@ -75,8 +102,10 @@ Design and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Changes:
 - The Codex app-server API is experimental, and its format may change between CLI versions.
   The adapter is tested against `codex-cli` 0.174.0 and degrades to the session snapshot,
   never to invented values.
-- Refreshes run while Orca's plugin worker is running; refreshes driven by agent events need
-  an extra Orca capability and come later.
+- The status-bar item keeps the plugin worker running while the plugin is enabled. Measured cost
+  is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#verification).
+- In a development checkout, `node_modules/` counts toward Orca's 50 MiB plugin limit (about
+  34 MB today); installs from Git do not include it.
 - Windows is the tested platform.
 
 ## License

@@ -112,10 +112,18 @@ OAuth usage endpoint is not used.
 
 ## Engine (`src/core/engine.ts`)
 
-- **Intervals:** Antigravity 60 s, Codex 60 s, Claude 60 s (file read only).
-- **Lazy start:** refreshes run while the worker is alive; the worker starts on the first
-  panel request. A panel request returns cached state immediately and triggers any due refresh.
-- **Single-flight:** at most one fetch per provider at a time.
+- **Background interval: 5 min** per provider. Because the plugin contributes a status-bar
+  item, Orca keeps its worker running while the plugin is enabled, so the interval is the
+  steady-state cost: each `agy usage` costs ~0.7 s CPU and ~175 MB peak, each Codex read
+  ~0.2 s CPU, ~58 MB peak and one request to OpenAI.
+- **Panel open:** `usage.state` answers from cache at once and then refreshes any provider whose
+  last attempt is older than 60 s (`refreshIfOlderThan`). An open panel therefore causes at
+  most one check per provider per minute.
+- **Agent completion (`agent:read`):** `agent.status.changed` events whose state is `done` start
+  a 15 s debounce timer; when it fires, the same `refreshIfOlderThan(60 s)` runs. A burst of
+  events gives one refresh, and nothing from the payload is stored.
+- **Single-flight:** at most one fetch per provider at a time; concurrent requests from the
+  panel, events and timers share the same in-flight fetch.
 - **Manual refresh:** honoured at most once per 30 s per provider (respects provider limits).
 - **Backoff:** after a failure, retry after 5 min, doubling to a 30 min cap; reset on success.
 - **Cache:** the last good snapshot per provider persists in `orca.storage` (`cache.v1`), so a
@@ -125,16 +133,53 @@ OAuth usage endpoint is not used.
 
 ### Freshness and expiry
 
-- `fresh` while `now − observedAt ≤ 2 × interval`; `stale` after that; `unknown` with no
+- `fresh` while `now − observedAt ≤ 2 × interval` (10 min); `stale` after that; `unknown` with no
   snapshot. A fallback snapshot can be `stale` the moment it is read.
 - **Expired windows:** when `resetsAt ≤ now`, the window is returned with `usedPct: null`,
   `expired: true`. An expired percentage is never displayed.
+
+## Presentation (`src/core/summary.ts`)
+
+Pure functions shared by the panel and the status bar:
+
+- **Remaining** = `100 − usedPct`; idle windows count as 100% available; expired or unknown
+  windows have no value. Percentages are floored (83.8 → "83%"), so remaining quota is never
+  overstated.
+- **Headline** per provider = the window with the lowest remaining quota (the one that will
+  stop you first).
+- **Tones:** warning at ≤ 20% left, danger at ≤ 5% left; otherwise neutral.
+- **Condition** labels: Loading, Live, Cached (last fetch failed), Stale, Last known (Codex
+  session fallback), Unavailable, Error.
+
+## Status bar
+
+One item (`quota`), e.g. `Codex 82% · Antigravity 83%`:
+
+- only providers with a current value appear; a stale value is prefixed with `~`;
+  unavailable providers (Claude today) are listed in the tooltip, not the text;
+- tone and icon follow the lowest remaining value (warning icon at ≤ 20%);
+- the worker re-derives the item every 60 s **without fetching** so a window that resets or a
+  value that goes stale between fetches is never shown as current, and calls
+  `statusBar.update` only when the text, tone, tooltip or icon changed;
+- pressing it runs `usage.toggleSidebar`, a declarative command bound to Orca's built-in
+  `sidebar.right.toggle`. Orca has no API to open one specific plugin panel, so this opens (or
+  closes) the right sidebar where the Usage panel lives.
+
+## Panel
+
+A components panel (Orca draws native controls, so light/dark themes, type and focus come from
+Orca). Per provider: name, condition badge when not live, headline "% left", a thin tone-aware
+bar (Orca's `Progress` has no tone, so a nearly exhausted window would draw in the success
+colour), the headline window and its reset countdown, and a collapsible "<Provider> details"
+with every window (grouped by Antigravity model group), source, confidence, plan, CLI version
+and last check time. Providers with data come first. Refresh is an icon button disabled for
+30 s after use, matching the worker's manual limit.
 
 ## Panel ↔ worker protocol (`src/protocol.ts`)
 
 | Request | Input | Output |
 |---|---|---|
-| `usage.state` | — | `UsageState` (cached; triggers due refreshes) |
+| `usage.state` | — | `UsageState` (cached; refreshes providers older than 60 s) |
 | `usage.refresh` | `{ provider?: ProviderId }` | `UsageState` after the refresh (rate-limited) |
 
 Event `usage.changed` (`UsageState`) is posted to open panels after any provider changes.
@@ -149,10 +194,25 @@ A live `usage.refresh` through the real worker took about 3.4 s end to end:
 | Codex 0.174.0 | `ok`, `official-experimental` via app-server, 5-hour + weekly | ~0.4 s |
 | Claude Code | `unavailable` (`claude_relay_not_configured`) | ~15 ms |
 
+Steady-state overhead (0.2.0, 2026-12-06): measured over 620 s, i.e. two 5-minute refresh
+cycles, with no panel open and no agent activity:
+
+| Measure | Value |
+|---|---|
+| Average CPU, worker + child processes | **0.31 % of one core** |
+| Worker CPU (timers, parsing, status-bar re-checks) | 47 ms |
+| Child runs / CPU | 4 (`agy` ×2, `codex` ×2) / 1.9 s |
+| Plugin host process (Orca's Node host for the worker) | 147 MB resident, flat |
+| Peak per check (transient `agy` process) | ~180 MB for ~2.5 s |
+
+At the original 60 s interval the same checks would cost about 1.5 % of a core, five times as
+much. In a development folder, Orca reloads the worker whenever a file in the folder changes,
+and each reload refreshes all providers once.
+
 No app-server process was left running afterwards. The plugin log was empty, and the stored
 cache held no account data.
 
-## Out of scope for this phase
+## Out of scope so far
 
-Final dashboard design, status-bar items, agent-event-driven refresh (needs the `agent:read`
-capability and a new approval), and quota-aware routing.
+Quota-aware routing, and any Claude integration until Orca or Claude Code offers a supported
+way to share status-line `rate_limits` without replacing Orca's status line.
