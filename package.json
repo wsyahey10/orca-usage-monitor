@@ -1,0 +1,17 @@
+{
+  "name": "orca-usage-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Native Orca plugin: Claude Code, Codex and Antigravity subscription quota from official sources.",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit",
+    "test": "orca plugin test . --json",
+    "validate": "orca plugin validate . --json",
+    "check": "orca plugin check . --json"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  }
+}

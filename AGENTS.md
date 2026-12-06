@@ -11,7 +11,13 @@ orca plugin test . --json       # all src/**/*.test.ts(x), Node, orca/testing
 orca plugin check . --json      # renders the panel with the worker per src/panel.check.ts
 ```
 
-There is no build step and no npm dependency. Do not add `node_modules` or a bundler.
+```sh
+npm ci                # dev-only: typescript + @types/node (pinned)
+npm run typecheck     # tsc -p . --noEmit, must exit 0
+```
+
+There is no build step and no runtime npm dependency: Orca transpiles the sources. Add only pinned
+dev dependencies; `node_modules/` is gitignored but counts toward the dev plugin's 50 MiB limit.
 
 ## Rules
 
