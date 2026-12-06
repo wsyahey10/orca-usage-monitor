@@ -3,10 +3,10 @@
   "id": "usage-monitor",
   "publisher": "wsyahey10",
   "name": "Usage Monitor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude Code, Codex and Antigravity subscription quota from official sources.",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -15,16 +15,40 @@
     "panels": [
       {
         "id": "usage-monitor",
-        "title": "Usage Monitor",
-        "icon": "blocks",
+        "title": "Usage",
+        "icon": "gauge",
         "entry": "src/panel.tsx",
         "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "usage.toggleSidebar",
+        "title": "Usage Monitor: Toggle right sidebar",
+        "action": "sidebar.right.toggle"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "quota",
+        "text": "Usage",
+        "icon": "gauge",
+        "tooltip": "Usage Monitor",
+        "command": "usage.toggleSidebar"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
       }
     ]
   },
   "capabilities": [
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
     }
   ]
 }

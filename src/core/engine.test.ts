@@ -12,12 +12,13 @@ function good(at: number): QuotaSnapshot {
       usedPct: 25, resetsAt: at + 180_000 }] }
 }
 
-function harness(fetch: ProviderAdapter['fetch'], cache?: unknown) {
+function harness(fetch: ProviderAdapter['fetch'], cache?: unknown, id: ProviderAdapter['id'] = 'claude',
+  intervalMs = 60_000) {
   let now = 1000
   let storage = cache
   let timer: { run: () => void; delay: number } | undefined
   const engine = createUsageEngine({
-    adapters: [{ id: 'claude', intervalMs: 60_000, fetch }],
+    adapters: [{ id, intervalMs, fetch }],
     storage: { async get(key) { assert.equal(key, 'cache.v1'); return storage },
       async set(key, value) { assert.equal(key, 'cache.v1'); storage = value } },
     now: () => now, onChange: () => {},
@@ -122,5 +123,51 @@ test('engine treats unavailable as a normal interval', async () => {
   assert.equal(engine.next().diagnostics.consecutiveFailures, 0)
   assert.equal(engine.timer()?.delay, 60_000)
   assert.equal(engine.cache(), undefined)
+  engine.stop()
+})
+
+test('engine preserves Antigravity window groups across a cache round-trip', async () => {
+  const snapshot = { ...good(1000), provider: 'antigravity', source: 'agy-usage-cli',
+    windows: good(1000).windows.map((window) => ({ ...window, group: 'Gemini Models' })) } as const
+  const engine = harness(async () => ({ snapshot }), undefined, 'antigravity')
+  await engine.start()
+  await engine.refreshDue()
+  engine.stop()
+  const restored = harness(async () => ({ snapshot }), engine.cache(), 'antigravity')
+  await restored.start()
+  assert.deepEqual(restored.next().snapshot, snapshot)
+  restored.stop()
+})
+
+test('age-based refresh joins pending work and respects recent attempts and failure backoff', async () => {
+  let complete: (() => void) | undefined
+  let calls = 0
+  const engine = harness(async ({ now }) => {
+    calls++
+    if (calls === 1) await new Promise<void>((resolve) => { complete = resolve })
+    if (calls === 2) return { snapshot: missing('claude', 'claude-statusline', now(), 'timeout') }
+    return { snapshot: good(now()) }
+  }, undefined, 'claude', 300_000)
+  await engine.start()
+  const first = engine.refreshIfOlderThan(60_000)
+  const joined = engine.refreshIfOlderThan(60_000)
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(calls, 1)
+  complete?.()
+  assert.deepEqual(await joined, await first)
+  engine.advance(60_000)
+  await engine.refreshIfOlderThan(60_000)
+  assert.equal(calls, 1)
+  engine.advance(1)
+  await engine.refreshIfOlderThan(60_000)
+  assert.equal(calls, 2)
+  engine.advance(299_999)
+  await engine.refreshIfOlderThan(60_000)
+  assert.equal(calls, 2)
+  engine.advance(1)
+  await engine.refreshIfOlderThan(60_000)
+  assert.equal(calls, 3)
+  assert.equal(engine.timer()?.delay, 300_000)
   engine.stop()
 })

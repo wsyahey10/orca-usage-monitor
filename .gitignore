@@ -4,3 +4,6 @@ node_modules/
 # Local-only agent tooling (machine-specific)
 .claude/settings.local.json
 .claude/hooks/
+
+# Electron/Chromium crashpad noise from the orca CLI
+debug.log

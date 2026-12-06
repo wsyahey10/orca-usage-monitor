@@ -8,13 +8,14 @@ const manualInterval = 30_000
 function cachedWindow(value: unknown): QuotaWindow | null {
   const window = record(value)
   if (!window) return null
-  const { id, label, kind, windowMinutes, usedPct, resetsAt, idle } = window
+  const { id, label, group, kind, windowMinutes, usedPct, resetsAt, idle } = window
   if (typeof id !== 'string' || typeof label !== 'string' ||
       (kind !== '5h' && kind !== 'weekly' && kind !== 'other') ||
       (windowMinutes !== null && (typeof windowMinutes !== 'number' || number(windowMinutes) === null)) ||
       (usedPct !== null && (typeof usedPct !== 'number' || number(usedPct) === null || usedPct < 0 || usedPct > 100)) ||
       (resetsAt !== null && (typeof resetsAt !== 'number' || number(resetsAt) === null))) return null
-  return { id, label, kind, windowMinutes, usedPct, resetsAt, ...(idle === true ? { idle } : {}) }
+  return { id, label, kind, windowMinutes, usedPct, resetsAt,
+    ...(typeof group === 'string' ? { group } : {}), ...(idle === true ? { idle } : {}) }
 }
 
 function cachedSnapshot(value: unknown, provider: ProviderId): QuotaSnapshot | null {
@@ -211,5 +212,23 @@ export function createUsageEngine({ adapters, storage, now, onChange,
     return state()
   }
 
-  return { start, stop, state, refreshDue, refresh }
+  async function refreshIfOlderThan(maxAgeMs: number): Promise<UsageState> {
+    await ready
+    const signal = controller?.signal
+    if (signal && !signal.aborted) {
+      const current = now()
+      const work = entries.map((entry) => {
+        if (entry.pending) return entry.pending
+        const { diagnostics, nextRefreshAt } = entry.value
+        if (diagnostics.consecutiveFailures > 0 && nextRefreshAt !== null && nextRefreshAt > current) return
+        if (diagnostics.lastAttemptAt !== null && current - diagnostics.lastAttemptAt <= maxAgeMs) return
+        return fetch(entry, false, signal)
+      })
+      schedule()
+      await Promise.all(work)
+    }
+    return state()
+  }
+
+  return { start, stop, state, refreshDue, refresh, refreshIfOlderThan }
 }

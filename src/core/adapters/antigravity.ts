@@ -25,7 +25,7 @@ export function parseAgyUsage(json: unknown, now: number): QuotaSnapshot {
       const { kind, label } = describeWindow(minutes)
       const remaining = number(bucket.remaining_fraction)
       const reset = typeof bucket.reset_time === 'string' ? number(Date.parse(bucket.reset_time)) : null
-      windows.push({ id: bucket.id, label: group.name + ' · ' + label, kind,
+      windows.push({ id: bucket.id, label: group.name + ' · ' + label, group: group.name, kind,
         windowMinutes: minutes, usedPct: remaining === null ? null : pct((1 - remaining) * 100),
         resetsAt: reset === 0 ? null : reset, ...(reset === 0 ? { idle: true } : {}) })
     }
@@ -39,7 +39,7 @@ export function createAntigravityAdapter(deps: {
 } = {}): ProviderAdapter {
   const exec = deps.exec ?? runFile
   return {
-    id: 'antigravity', intervalMs: 60_000,
+    id: 'antigravity', intervalMs: 300_000,
     async fetch({ now, signal }) {
       const file = (deps.findBinary ?? findAgy)(deps.env)
       if (!file) return { snapshot: missing('antigravity', source, now(), 'not_installed', 'unavailable') }

@@ -125,7 +125,7 @@ export function createCodexAdapter(deps: {
   const env = deps.env ?? process.env
   let versionCheck: Promise<string | null> | undefined
   return {
-    id: 'codex', intervalMs: 60_000,
+    id: 'codex', intervalMs: 300_000,
     async fetch({ now, signal }) {
       const file = (deps.findBinary ?? findCodex)(env)
       let reason: ReasonCode = file ? 'unsupported_version' : 'not_installed'
