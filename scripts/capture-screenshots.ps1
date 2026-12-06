@@ -19,8 +19,13 @@ param(
   [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'orca-usage-monitor-screenshots'),
   [string]$Orca = $(if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { Join-Path $env:LOCALAPPDATA 'Programs\orca\resources\bin\orca.exe' }),
   [int]$TimeoutMinutes = 10,
-  # Capture only these shots (names as in results.json), e.g. -Only live-details-dark,offline-light
-  [string[]]$Only = @()
+  # Capture only these shots (names as in results.json), comma-separated. Under
+  # `powershell -File` the list arrives as one string, so it is split here.
+  [string[]]$Only = @(),
+  # Refuse to start unless exactly this many shots are selected (0 = no check).
+  [int]$Expect = 0,
+  # Print the selected shots and exit without capturing.
+  [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 $plugin = Split-Path $PSScriptRoot -Parent
@@ -31,13 +36,44 @@ $results = New-Object System.Collections.Generic.List[object]
 
 # --act JSON for Windows PowerShell 5.1: it does not quote an argument that already contains a
 # quote, so a literal space splits the JSON into several arguments. Spaces are written as the
-# JSON escape   and quotes are backslash-escaped. PowerShell 7 passes arguments as is.
+# JSON escape backslash-u-0020 and quotes are backslash-escaped. PowerShell 7 passes arguments
+# as is. The escape is assembled from pieces so no editor or tool can decode it into a space.
+$space = [string][char]92 + 'u0020'
 $labels = @('Antigravity details', 'Codex details')
-$act = '[' + (($labels | ForEach-Object { '{"toggle":{"label":"' + $_.Replace(' ', ' ') + '"}}' }) -join ',') + ']'
+$act = '[' + (($labels | ForEach-Object { '{"toggle":{"label":"' + $_.Replace(' ', $space) + '"}}' }) -join ',') + ']'
+if ($act.Contains(' ')) { throw 'internal: --act JSON still contains a space' }
 if ($PSVersionTable.PSVersion.Major -lt 7) { $act = $act.Replace('"', '\"') }
 
+# Every shot, in capture order.
+$plan = New-Object System.Collections.Generic.List[object]
+function Add-Shot([string]$Name, [string[]]$ShotArgs) { $plan.Add([pscustomobject]@{ Name = $Name; Args = $ShotArgs }) }
+foreach ($theme in 'dark', 'light') {
+  # offline first: right after "loading" its shot showed the previous scenario's state.
+  foreach ($s in 'offline', 'live', 'stale', 'warning', 'unavailable', 'loading') {
+    Add-Shot "$s-$theme" @('.', '--scenario', $s, '--theme', $theme, '--width', '340')
+  }
+  foreach ($s in 'live', 'warning') {
+    Add-Shot "$s-$theme-narrow" @('.', '--scenario', $s, '--theme', $theme, '--width', '260')
+  }
+  Add-Shot "live-details-$theme" @('wsyahey10.usage-monitor', '--panel', 'usage-monitor', '--theme', $theme, '--width', '340', '--act', $act)
+  Add-Shot "live-details-$theme-narrow" @('wsyahey10.usage-monitor', '--panel', 'usage-monitor', '--theme', $theme, '--width', '260', '--act', $act)
+  Add-Shot "status-bar-$theme" @('wsyahey10.usage-monitor', '--status-bar', '--theme', $theme)
+}
+
+$selected = $plan.ToArray()
+$wanted = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($PSBoundParameters.ContainsKey('Only')) {
+  if (-not $wanted.Count) { throw '-Only was given but names no screenshots.' }
+  $known = @($plan.ToArray() | ForEach-Object { $_.Name })
+  $unknown = @($wanted | Where-Object { $known -notcontains $_ })
+  if ($unknown.Count) { throw "Unknown screenshot name(s): $($unknown -join ', '). Known: $($known -join ', ')" }
+  $selected = @($plan.ToArray() | Where-Object { $wanted -contains $_.Name })
+}
+Write-Host "$($selected.Count) screenshot(s) selected: $(($selected | ForEach-Object { $_.Name }) -join ', ')"
+if ($Expect -and $selected.Count -ne $Expect) { throw "Expected $Expect screenshot(s) but $($selected.Count) are selected; nothing was captured." }
+if ($DryRun) { $selected | ForEach-Object { Write-Host "  $($_.Name): $($_.Args -join ' ')" }; return }
+
 function Invoke-Shot([string]$Name, [string[]]$ShotArgs) {
-  if ($Only.Count -and $Only -notcontains $Name) { return }
   $out = Join-Path $OutDir "$Name.png"
   while ($true) {
     $json = & $Orca plugin shot @ShotArgs --out $out --json 2>$null | Out-String
@@ -63,21 +99,11 @@ function Invoke-Shot([string]$Name, [string[]]$ShotArgs) {
 }
 
 try {
-  foreach ($theme in 'dark', 'light') {
-    # offline first: right after "loading" its shot showed the previous scenario's state.
-    foreach ($s in 'offline', 'live', 'stale', 'warning', 'unavailable', 'loading') {
-      Invoke-Shot "$s-$theme" @('.', '--scenario', $s, '--theme', $theme, '--width', '340')
-    }
-    foreach ($s in 'live', 'warning') {
-      Invoke-Shot "$s-$theme-narrow" @('.', '--scenario', $s, '--theme', $theme, '--width', '260')
-    }
-    Invoke-Shot "live-details-$theme" @('wsyahey10.usage-monitor', '--panel', 'usage-monitor', '--theme', $theme, '--width', '340', '--act', $act)
-    Invoke-Shot "live-details-$theme-narrow" @('wsyahey10.usage-monitor', '--panel', 'usage-monitor', '--theme', $theme, '--width', '260', '--act', $act)
-    Invoke-Shot "status-bar-$theme" @('wsyahey10.usage-monitor', '--status-bar', '--theme', $theme)
-  }
+  foreach ($shot in $selected) { Invoke-Shot $shot.Name $shot.Args }
 } finally {
-  $file = Join-Path $OutDir $(if ($Only.Count) { 'results-retry.json' } else { 'results.json' })
-  ConvertTo-Json @($results) | Set-Content $file -Encoding utf8
-  $ok = @($results | Where-Object status -eq 'ok').Count
+  $file = Join-Path $OutDir $(if ($wanted.Count) { 'results-retry.json' } else { 'results.json' })
+  # ToArray(): Windows PowerShell 5.1 cannot serialize @(List[object]) ("Argument types do not match").
+  ConvertTo-Json -InputObject $results.ToArray() -Depth 3 | Set-Content $file -Encoding utf8
+  $ok = @($results.ToArray() | Where-Object status -eq 'ok').Count
   Write-Host "`n$ok of $($results.Count) screenshots captured in $OutDir. You can restore Orca now."
 }
