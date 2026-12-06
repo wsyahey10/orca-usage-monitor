@@ -18,7 +18,9 @@
 param(
   [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'orca-usage-monitor-screenshots'),
   [string]$Orca = $(if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { Join-Path $env:LOCALAPPDATA 'Programs\orca\resources\bin\orca.exe' }),
-  [int]$TimeoutMinutes = 10
+  [int]$TimeoutMinutes = 10,
+  # Capture only these shots (names as in results.json), e.g. -Only live-details-dark,offline-light
+  [string[]]$Only = @()
 )
 $ErrorActionPreference = 'Stop'
 $plugin = Split-Path $PSScriptRoot -Parent
@@ -27,13 +29,15 @@ New-Item -ItemType Directory -Force $OutDir | Out-Null
 $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
 $results = New-Object System.Collections.Generic.List[object]
 
-# --act JSON: no literal spaces ( ), and backslash-escaped quotes for Windows PowerShell 5.1,
-# which otherwise strips embedded quotes from native arguments. PowerShell 7 passes them as is.
+# --act JSON for Windows PowerShell 5.1: it does not quote an argument that already contains a
+# quote, so a literal space splits the JSON into several arguments. Spaces are written as the
+# JSON escape   and quotes are backslash-escaped. PowerShell 7 passes arguments as is.
 $labels = @('Antigravity details', 'Codex details')
-$act = '[' + (($labels | ForEach-Object { '{"toggle":{"label":"' + $_ + '"}}' }) -join ',') + ']'
+$act = '[' + (($labels | ForEach-Object { '{"toggle":{"label":"' + $_.Replace(' ', ' ') + '"}}' }) -join ',') + ']'
 if ($PSVersionTable.PSVersion.Major -lt 7) { $act = $act.Replace('"', '\"') }
 
 function Invoke-Shot([string]$Name, [string[]]$ShotArgs) {
+  if ($Only.Count -and $Only -notcontains $Name) { return }
   $out = Join-Path $OutDir "$Name.png"
   while ($true) {
     $json = & $Orca plugin shot @ShotArgs --out $out --json 2>$null | Out-String
@@ -60,7 +64,8 @@ function Invoke-Shot([string]$Name, [string[]]$ShotArgs) {
 
 try {
   foreach ($theme in 'dark', 'light') {
-    foreach ($s in 'live', 'stale', 'warning', 'unavailable', 'loading', 'offline') {
+    # offline first: right after "loading" its shot showed the previous scenario's state.
+    foreach ($s in 'offline', 'live', 'stale', 'warning', 'unavailable', 'loading') {
       Invoke-Shot "$s-$theme" @('.', '--scenario', $s, '--theme', $theme, '--width', '340')
     }
     foreach ($s in 'live', 'warning') {
@@ -71,7 +76,8 @@ try {
     Invoke-Shot "status-bar-$theme" @('wsyahey10.usage-monitor', '--status-bar', '--theme', $theme)
   }
 } finally {
-  $results | ConvertTo-Json | Set-Content (Join-Path $OutDir 'results.json') -Encoding utf8
+  $file = Join-Path $OutDir $(if ($Only.Count) { 'results-retry.json' } else { 'results.json' })
+  ConvertTo-Json @($results) | Set-Content $file -Encoding utf8
   $ok = @($results | Where-Object status -eq 'ok').Count
   Write-Host "`n$ok of $($results.Count) screenshots captured in $OutDir. You can restore Orca now."
 }

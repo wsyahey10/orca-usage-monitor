@@ -19,6 +19,14 @@ All notable changes are documented here. The format follows
 - Refresh when an agent finishes a turn (`agent.status.changed`, `agent:read`), debounced and
   storing nothing from the event.
 - `npm run typecheck` with pinned TypeScript 7 and Node 24 typings (dev-only).
+- `scripts/capture-screenshots.ps1` captures every panel state, theme and width plus the status
+  bar into a folder outside the plugin; `-Only` retries named shots.
+
+### Fixed
+
+- A never-used quota bucket can no longer be a provider's headline or status-bar value while
+  another window is in use.
+- Quota bars are solid in the light theme (they rendered as hollow outlines).
 
 ### Changed
 

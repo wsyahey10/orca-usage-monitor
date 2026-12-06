@@ -8,12 +8,24 @@ It is the data layer for quota-aware agent routing in Orca.
 > data and are tested. Quota-aware agent routing comes later.
 
 <p>
-  <img src="docs/screenshots/live-panel.png" alt="Usage panel in Orca's dark theme showing Codex 83% left and Antigravity 100% left with reset countdowns, and Claude Code marked unavailable" width="300">
+  <img src="docs/screenshots/details-dark.png" alt="Usage panel in Orca's dark theme with live Codex and Antigravity quota, both providers' details expanded, and Claude Code marked unavailable" width="300">
+  <img src="docs/screenshots/details-light.png" alt="The same panel in Orca's light theme" width="300">
 </p>
 
 ![Orca status bar with the item "Codex 83% · Antigravity 100%"](docs/screenshots/live-status-bar.png)
 
-*Live data, Orca dark theme.*
+*Live data with details expanded, dark and light themes.*
+
+<details>
+<summary>Other states (synthetic data)</summary>
+
+| Low quota, fallback and error | Worker unreachable | Loading |
+|---|---|---|
+| <img src="docs/screenshots/warning-dark.png" alt="Codex at 3% left in red with a Last known badge, Antigravity with an Error badge" width="240"> | <img src="docs/screenshots/offline-light.png" alt="Callout: Couldn't reach the usage worker, with a Try again button" width="240"> | <img src="docs/screenshots/loading-dark.png" alt="Placeholders and spinners while the first checks run" width="240"> |
+
+Captured with `scripts/capture-screenshots.ps1` (Orca minimized; synthetic fixtures from
+`src/fixtures.ts` except the live panel and status bar).
+</details>
 
 ## What it reports
 

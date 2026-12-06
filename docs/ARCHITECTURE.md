@@ -145,8 +145,10 @@ Pure functions shared by the panel and the status bar:
 - **Remaining** = `100 − usedPct`; idle windows count as 100% available; expired or unknown
   windows have no value. Percentages are floored (83.8 → "83%"), so remaining quota is never
   overstated.
-- **Headline** per provider = the window with the lowest remaining quota (the one that will
-  stop you first).
+- **Headline** per provider = the window in use with the lowest remaining quota (the one that
+  will stop you first). A never-used bucket (`idle`, e.g. Antigravity's Claude/GPT group while
+  only Gemini is used) cannot be the headline unless no window is in use; the status-bar
+  tooltip then says "not started".
 - **Tones:** warning at ≤ 20% left, danger at ≤ 5% left; otherwise neutral.
 - **Condition** labels: Loading, Live, Cached (last fetch failed), Stale, Last known (Codex
   session fallback), Unavailable, Error.
@@ -170,7 +172,8 @@ One item (`quota`), e.g. `Codex 82% · Antigravity 83%`:
 A components panel (Orca draws native controls, so light/dark themes, type and focus come from
 Orca). Per provider: name, condition badge when not live, headline "% left", a thin tone-aware
 bar (Orca's `Progress` has no tone, so a nearly exhausted window would draw in the success
-colour), the headline window and its reset countdown, and a collapsible "<Provider> details"
+colour; the bar is a 2 px `Box` whose solid tone border fills it, because tone backgrounds are
+only tints and a taller bar looked hollow in the light theme), the headline window and its reset countdown, and a collapsible "<Provider> details"
 with every window (grouped by Antigravity model group), source, confidence, plan, CLI version
 and last check time. Providers with data come first. Refresh is an icon button disabled for
 30 s after use, matching the worker's manual limit.

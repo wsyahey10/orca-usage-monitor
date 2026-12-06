@@ -101,10 +101,11 @@ function QuotaBar({ remaining }: { remaining: number }) {
   const tone = toneFor(remaining)
   const width = Math.max(0, Math.min(100, Math.round(remaining)))
   const fill = tone === 'neutral' ? 'accent' : tone
-  // Tone backgrounds are tints; the tone border is solid, so at 4 px the pair reads as a solid fill.
+  // Tone backgrounds are only tints, but the tone border is solid. At 2 px the 1 px top and bottom
+  // borders meet, so the fill is solid in both themes (taller, light mode showed a hollow outline).
   return (
-    <Box height={4} radius="full" background="muted">
-      {width > 0 && <Box height={4} width={`${width}%`} radius="full" border={fill} background={fill} />}
+    <Box height={2} radius="full" background="muted">
+      {width > 0 && <Box height={2} width={`${width}%`} radius="full" border={fill} background={fill} />}
     </Box>
   )
 }
