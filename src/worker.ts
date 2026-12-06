@@ -8,7 +8,8 @@ import type { ProviderAdapter } from './core/adapters/types'
 import { findAgy, findCodex } from './core/binaries'
 import { createUsageEngine } from './core/engine'
 import { runFile, type Exec } from './core/exec'
-import { PROVIDERS } from './core/model'
+import { PROVIDERS, type UsageState } from './core/model'
+import { statusBarModel } from './core/summary'
 
 async function probe(file: string | null, exec: Exec) {
   if (!file) return { found: false }
@@ -24,9 +25,14 @@ interface ActivateDeps {
   exec?: Exec
   findAgy?: typeof findAgy
   findCodex?: typeof findCodex
+  setTimer?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>
+  clearTimer?: (timer: ReturnType<typeof setTimeout>) => void
+  debounceMs?: number
+  statusTickMs?: number
 }
 
-let active: ReturnType<typeof createUsageEngine> | undefined
+let stopActive: (() => void) | undefined
+const refreshAgeMs = 60_000
 
 export function createActivate(deps: ActivateDeps = {}) {
   return async (orca: OrcaWorkerApi): Promise<void> => {
@@ -38,19 +44,54 @@ export function createActivate(deps: ActivateDeps = {}) {
       createCodexAdapter({ exec, findBinary: resolveCodex }),
       createAntigravityAdapter({ exec, findBinary: resolveAgy })
     ]
-    active?.stop()
-    const engine = active = createUsageEngine({
+    stopActive?.()
+    const setTimer = deps.setTimer ?? setTimeout
+    const clearTimer = deps.clearTimer ?? clearTimeout
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
+    let lastStatusBar: string | undefined
+    async function updateStatusBar(state: UsageState) {
+      try {
+        const model = statusBarModel(state)
+        const serialized = JSON.stringify(model)
+        if (serialized === lastStatusBar) return
+        lastStatusBar = serialized
+        await orca.host.call('statusBar.update', { id: 'quota', ...model, visible: true })
+      } catch { /* The host can decline updates outside the desktop app. */ }
+    }
+    const engine = createUsageEngine({
       adapters, now: deps.now ?? Date.now,
+      setTimer, clearTimer,
       storage: {
         get: (key) => orca.storage.get(key),
         set: (key, value) => orca.storage.set(key, value as JsonValue)
       },
-      onChange: (state) => orca.panels.post('usage.changed', state)
+      onChange: (state) => {
+        void updateStatusBar(state)
+        orca.panels.post('usage.changed', state)
+      }
     })
+    const agentEvents = orca.events.on('agent.status.changed', (payload) => {
+      if (payload.state !== 'done' && payload.mainAgent?.state !== 'done') return
+      if (debounceTimer !== undefined) clearTimer(debounceTimer)
+      debounceTimer = setTimer(() => {
+        debounceTimer = undefined
+        void engine.refreshIfOlderThan(refreshAgeMs)
+      }, deps.debounceMs ?? 15_000)
+    })
+    // Re-derive the status bar once a minute without fetching anything, so a window that has
+    // reset or a value that has gone stale between fetches is never shown as current.
+    // Cheap: no child process, and the host is only called when the text changes.
+    const statusTick = setInterval(() => { void updateStatusBar(engine.state()) }, deps.statusTickMs ?? 60_000)
+    stopActive = () => {
+      clearInterval(statusTick)
+      agentEvents.dispose()
+      if (debounceTimer !== undefined) clearTimer(debounceTimer)
+      engine.stop()
+    }
     orca.panels.handle('usage.state', async () => {
       await engine.start()
       const cached = engine.state()
-      void engine.refreshDue()
+      void engine.refreshIfOlderThan(refreshAgeMs)
       return cached
     })
     orca.panels.handle('usage.refresh', async (input) => {
@@ -67,8 +108,8 @@ export function createActivate(deps: ActivateDeps = {}) {
 }
 
 export function deactivate(): void {
-  active?.stop()
-  active = undefined
+  stopActive?.()
+  stopActive = undefined
 }
 
 export default createActivate()
