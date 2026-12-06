@@ -47,9 +47,10 @@ test('Antigravity handles idle windows and rejects a failed command', () => {
       { id: 'b', window: 'weekly', remaining_fraction: -0.2, reset_time: '2030-01-01T00:00:00Z' }
     ] }] }
   } }, time)
-  assert.deepEqual(snapshot.windows[0], { id: 'a', label: 'Gemini · 5-hour', kind: '5h',
+  assert.deepEqual(snapshot.windows[0], { id: 'a', label: 'Gemini · 5-hour', group: 'Gemini', kind: '5h',
     windowMinutes: 300, usedPct: 0, resetsAt: null, idle: true })
   assert.equal(snapshot.windows[1].usedPct, 100)
+  assert.equal(snapshot.windows[1].group, 'Gemini')
   assert.equal(parseAgyUsage({ status: 'ERROR' }, time).reason, 'parse_failed')
 })
 

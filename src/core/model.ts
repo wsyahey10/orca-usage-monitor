@@ -26,6 +26,8 @@ export interface QuotaWindow {
   id: string
   /** Human label, e.g. 'Gemini · 5-hour'. */
   label: string
+  /** Model group sharing this limit, when the provider has several (Antigravity: 'Gemini Models'). */
+  group?: string
   kind: WindowKind
   /** Window length in minutes when the provider reports it. */
   windowMinutes: number | null

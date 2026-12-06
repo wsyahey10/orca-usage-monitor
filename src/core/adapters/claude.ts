@@ -30,7 +30,7 @@ export function createClaudeAdapter(deps: {
   const read = deps.read ?? ((file, signal) => readFile(file, { encoding: 'utf8', signal }))
   const unconfigured = (now: number) => missing('claude', source, now, 'claude_relay_not_configured', 'unavailable')
   return {
-    id: 'claude', intervalMs: 60_000,
+    id: 'claude', intervalMs: 300_000,
     async fetch({ now, signal }) {
       const root = (deps.platform ?? process.platform) === 'win32'
         ? (deps.env ?? process.env).LOCALAPPDATA
