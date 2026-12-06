@@ -76,6 +76,13 @@ export function warningState(now: number): UsageState {
   return { generatedAt: now, providers: [claudeUnavailable(now), codex, agy] }
 }
 
+/** Only Antigravity has data: Claude has no supported source and Codex is not installed. */
+export function unavailableState(now: number): UsageState {
+  const codex = provider('codex', now, { provider: 'codex', status: 'unavailable', windows: [], plan: null,
+    source: 'codex-session-file', confidence: null, observedAt: null, fetchedAt: now, reason: 'not_installed' })
+  return { generatedAt: now, providers: [claudeUnavailable(now), codex, antigravityLive(now)] }
+}
+
 /** Worker just started: nothing cached yet, first checks in flight. */
 export function loadingState(now: number): UsageState {
   const blank = (id: ProviderId) => provider(id, now, null, { refreshing: true,

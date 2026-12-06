@@ -31,6 +31,31 @@ test('headline picks the most limiting known window', () => {
   assert.equal(headline(liveState(now).providers[0].snapshot), null)
 })
 
+test('an unused bucket never stands in for quota in use', () => {
+  const g = 'Gemini Models'
+  const t = 'Claude and GPT models'
+  const snapshot = (windows: QuotaWindow[]) => ({ provider: 'antigravity' as const, status: 'ok' as const,
+    windows, plan: null, source: 'agy-usage-cli' as const, confidence: 'official' as const, observedAt: 1, fetchedAt: 1 })
+  // Idle bucket listed first and tied at 100%: the used Gemini window still wins.
+  const tie = headline(snapshot([
+    w({ id: '3p-5h', label: t + ' · 5-hour', group: t, idle: true, usedPct: 0, resetsAt: null }),
+    w({ id: 'gemini-5h', label: g + ' · 5-hour', group: g, usedPct: 0 })
+  ]))
+  assert.equal(tie?.window.id, 'gemini-5h')
+  // Gemini in use: its group decides, whatever the idle group shows.
+  const used = headline(snapshot([
+    w({ id: '3p-weekly', label: t + ' · Weekly', group: t, idle: true, usedPct: 0, resetsAt: null }),
+    w({ id: 'gemini-weekly', label: g + ' · Weekly', group: g, usedPct: 8 }),
+    w({ id: 'gemini-5h', label: g + ' · 5-hour', group: g, usedPct: 40 })
+  ]))
+  assert.equal(used?.window.id, 'gemini-5h')
+  assert.equal(used?.remaining, 60)
+  // Nothing in use at all: an idle bucket is the honest answer (100%, not started).
+  const none = headline(snapshot([w({ id: '3p-5h', label: t + ' · 5-hour', group: t, idle: true, usedPct: 0, resetsAt: null })]))
+  assert.equal(none?.window.idle, true)
+  assert.equal(none?.remaining, 100)
+})
+
 test('status bar: compact, marks stale values, lists unavailable providers in the tooltip', () => {
   const now = Date.now()
   const live = statusBarModel(liveState(now))

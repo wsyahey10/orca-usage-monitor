@@ -42,16 +42,23 @@ export function formatPct(value: number): string {
   return Math.floor(value) + '%'
 }
 
-/** The window that limits the provider most right now: the lowest known remaining quota. */
+/**
+ * The window that limits the provider most right now: the lowest known remaining quota among
+ * windows that are in use. A never-used bucket (e.g. Antigravity's Claude/GPT group when you only
+ * use Gemini) is chosen only when no window is in use, so it can never stand in for the quota
+ * you are actually spending.
+ */
 export function headline(snapshot: QuotaSnapshot | null): { window: QuotaWindow; remaining: number } | null {
   if (!snapshot || snapshot.status !== 'ok') return null
   let best: { window: QuotaWindow; remaining: number } | null = null
+  let idle: { window: QuotaWindow; remaining: number } | null = null
   for (const window of snapshot.windows) {
     const remaining = remainingPct(window)
     if (remaining === null) continue
+    if (window.idle) { idle ??= { window, remaining }; continue }
     if (!best || remaining < best.remaining) best = { window, remaining }
   }
-  return best
+  return best ?? idle
 }
 
 /** Windows grouped by model group, in provider order. Providers without groups give one group. */
@@ -134,7 +141,8 @@ export function statusBarModel(state: UsageState | null): StatusBarModel {
     parts.push(PROVIDER_SHORT[provider.provider] + ' ' + (stale ? '~' : '') + formatPct(top.remaining))
     worst = worst === null ? top.remaining : Math.min(worst, top.remaining)
     const age = ageText(provider.snapshot?.observedAt ?? null, state.generatedAt)
-    lines.push(name + ': ' + formatPct(top.remaining) + ' left (' + top.window.label + ')' +
+    lines.push(name + ': ' + formatPct(top.remaining) + ' left (' + top.window.label +
+      (top.window.idle ? ', not started' : '') + ')' +
       (stale ? ', stale, updated ' + age : age ? ', updated ' + age : ''))
   }
   if (anyStale) lines.push('~ means the value is stale.')
